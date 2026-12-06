@@ -1,12 +1,12 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { randomUUID } from "crypto";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { getDb } from "./db";
 import { members, sessions } from "./db/schema";
-import { INITIAL_PASSWORD, verifyPassword } from "./password";
+import { INITIAL_PASSWORD, usesInitialPassword, verifyPassword } from "./password";
 
 const COOKIE = "sched_session";
 
@@ -25,6 +25,7 @@ export async function getSessionMember() {
 export async function requireUser() {
   const member = await getSessionMember();
   if (!member) redirect("/login");
+  if (usesInitialPassword(member.passwordHash)) redirect("/account?first=1");
   return member;
 }
 
@@ -43,17 +44,34 @@ export async function login(form: FormData) {
     redirect("/login?error=1");
   }
   const id = randomUUID();
-  const expires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
-  db.insert(sessions).values({ id, memberId: member.id, expiresAt: expires }).run();
+  const expires = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
+  db.insert(sessions).values({ id, memberId: member.id, expiresAt: expires.toISOString() }).run();
   const jar = await cookies();
-  jar.set(COOKIE, id, { httpOnly: true, sameSite: "lax", path: "/", expires: new Date(expires) });
+  jar.set(COOKIE, id, await sessionCookie(expires));
   redirect(password === INITIAL_PASSWORD ? "/account?first=1" : "/");
+}
+
+async function sessionCookie(expires: Date) {
+  const headerList = await headers();
+  const proto = headerList.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  return { httpOnly: true, sameSite: "lax" as const, path: "/", expires, secure: proto === "https" };
+}
+
+export async function revokeOtherSessions(memberId: string) {
+  const jar = await cookies();
+  const current = jar.get(COOKIE)?.value;
+  const db = getDb();
+  if (!current) {
+    db.delete(sessions).where(eq(sessions.memberId, memberId)).run();
+    return;
+  }
+  db.delete(sessions).where(and(eq(sessions.memberId, memberId), ne(sessions.id, current))).run();
 }
 
 export async function logout() {
   const jar = await cookies();
   const id = jar.get(COOKIE)?.value;
   if (id) getDb().delete(sessions).where(eq(sessions.id, id)).run();
-  jar.delete(COOKIE);
+  jar.delete({ name: COOKIE, path: "/" });
   redirect("/login");
 }

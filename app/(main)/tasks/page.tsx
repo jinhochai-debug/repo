@@ -54,7 +54,7 @@ export default async function TasksPage() {
         })}
       />
       <ul className="divide-y divide-line rounded-2xl border border-line bg-card">
-        {tasks.map((task) => (
+        {tasks.filter((task) => user.role === "manager" || task.assigneeId === user.id).map((task) => (
           <li key={task.id} className="flex flex-wrap justify-between gap-2 px-4 py-3 text-sm">
             <Link className="font-medium underline" href={`/tasks/${task.id}`}>
               {task.title}

@@ -367,7 +367,7 @@ export function seedIfEmpty() {
     }
   });
 
-  console.log(`시드 계정을 만들었습니다. 부문대표 이름: 부문대표 / 초기 비밀번호: ${INITIAL_PASSWORD}`);
+  console.log("시드 계정을 만들었습니다. 첫 로그인 후 비밀번호를 바꾸세요.");
 }
 
 const entry = process.argv[1] ?? "";

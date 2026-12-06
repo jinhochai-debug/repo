@@ -550,11 +550,26 @@ export async function cancelMeeting(meetingId: string, actorId: string) {
   return { ok: true as const };
 }
 
+function canSeeMeeting(actorId: string, meeting: { id: string; proposerId: string; status: string }, attendeeIds: string[]) {
+  if (meeting.status === "draft") return meeting.proposerId === actorId;
+  const actor = getDb().select().from(members).where(eq(members.id, actorId)).get();
+  return actor?.role === "manager" || meeting.proposerId === actorId || attendeeIds.includes(actorId);
+}
+
 export function listMeetings(actorId: string) {
   const db = getDb();
-  const rows = db.select().from(meetings).all();
-  return rows
-    .filter((row) => row.status !== "draft" || row.proposerId === actorId)
+  const attendeeRows = db.select().from(meetingAttendees).all();
+  const byMeeting = new Map<string, string[]>();
+  for (const row of attendeeRows) {
+    const list = byMeeting.get(row.meetingId) ?? [];
+    list.push(row.memberId);
+    byMeeting.set(row.meetingId, list);
+  }
+  return db
+    .select()
+    .from(meetings)
+    .all()
+    .filter((row) => canSeeMeeting(actorId, row, byMeeting.get(row.id) ?? []))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
@@ -562,8 +577,8 @@ export function getMeetingDetail(id: string, actorId: string) {
   const db = getDb();
   const meeting = db.select().from(meetings).where(eq(meetings.id, id)).get();
   if (!meeting) return null;
-  if (meeting.status === "draft" && meeting.proposerId !== actorId) return null;
   const attendees = db.select().from(meetingAttendees).where(eq(meetingAttendees.meetingId, id)).all();
+  if (!canSeeMeeting(actorId, meeting, attendees.map((row) => row.memberId))) return null;
   const people = db.select().from(members).all();
   const names = new Map(people.map((person) => [person.id, person.name]));
   const slots = meeting.status === "draft" ? [] : slotsOf(meeting);

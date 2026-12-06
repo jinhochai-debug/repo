@@ -10,7 +10,7 @@ export default async function TaskPage({ params }: { params: Promise<{ id: strin
   const user = await requireUser();
   const { id } = await params;
   const found = getTask(id);
-  if (!found) return <Page title="없는 업무">업무를 찾지 못했습니다.</Page>;
+  if (!found || (user.role !== "manager" && found.task.assigneeId !== user.id)) return <Page title="없는 업무">업무를 찾지 못했습니다.</Page>;
   return (
     <Page title={found.task.title}>
       <Card>

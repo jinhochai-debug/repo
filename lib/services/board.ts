@@ -1,6 +1,6 @@
 import { addDays, addWeeks, todayInSeoul, weekdayIndex, weekStartOf } from "../domain/weeks";
 import { formatWeekLabel } from "../format";
-import { listActiveMembers } from "./catalog";
+import { canViewMemberCalendar, listActiveMembers } from "./catalog";
 import {
   daysOf,
   departmentDayNotes,
@@ -11,7 +11,8 @@ import {
 } from "./calendar";
 
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
-const DEPARTMENT = { id: "department-board", role: "manager", name: "부문" };
+
+type Viewer = { id: string; role: string; name: string };
 
 function dayLabel(date: string) {
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} ${WEEKDAY[weekdayIndex(date)]}`;
@@ -22,9 +23,12 @@ function workLabel(category: string, title: string) {
   return name && name !== category ? `${category} ${name}` : category;
 }
 
-function workOnDates(weekStart: string) {
+function workOnDates(viewer: Viewer, weekStart: string) {
   const entries = listDepartmentEntries(weekStart, addDays(weekStart, 6)).filter(
-    (entry) => entry.kind === "work" && !isPersonalCategory(entry.category),
+    (entry) =>
+      entry.kind === "work" &&
+      !isPersonalCategory(entry.category) &&
+      canViewMemberCalendar(viewer, { id: entry.memberId, name: entry.memberName }),
   );
   const seen = new Set<string>();
   const byDate = new Map<string, string[]>();
@@ -43,15 +47,15 @@ function workOnDates(weekStart: string) {
   return byDate;
 }
 
-export function boardFortnight(today = todayInSeoul()) {
+export function boardFortnight(viewer: Viewer, today = todayInSeoul()) {
   const current = weekStartOf(today);
   const starts = [current, addWeeks(current, 1)];
   return {
     today,
     current,
     weeks: starts.map((weekStart) => {
-      const notes = departmentDayNotes(DEPARTMENT, weekStart, "department");
-      const work = workOnDates(weekStart);
+      const notes = departmentDayNotes(viewer, weekStart);
+      const work = workOnDates(viewer, weekStart);
       return {
         weekStart,
         range: formatWeekLabel(weekStart),
@@ -66,8 +70,8 @@ export function boardFortnight(today = todayInSeoul()) {
   };
 }
 
-export function boardWorkHours(today = todayInSeoul()) {
-  const records = listMemberWorkRecords(DEPARTMENT, today, "department");
+export function boardWorkHours(viewer: Viewer, today = todayInSeoul()) {
+  const records = listMemberWorkRecords(viewer, today);
   const weeks = records.weeks.slice(0, 4);
   const people = new Map(listActiveMembers().map((person) => [person.id, person.name]));
   return {

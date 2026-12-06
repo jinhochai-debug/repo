@@ -10,9 +10,13 @@ export function hashPassword(password: string): string {
 
 export function verifyPassword(password: string, stored: string): boolean {
   const [salt, hash] = stored.split(":");
-  if (!salt || !hash) return false;
+  if (!salt || !hash || password.length > 128) return false;
   const actual = scryptSync(password, salt, 64);
   const expected = Buffer.from(hash, "hex");
   if (actual.length !== expected.length) return false;
   return timingSafeEqual(actual, expected);
+}
+
+export function usesInitialPassword(passwordHash: string) {
+  return verifyPassword(INITIAL_PASSWORD, passwordHash);
 }

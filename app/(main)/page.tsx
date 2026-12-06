@@ -19,9 +19,9 @@ function departmentHref(current: string, weekStart: string) {
 }
 
 export default async function BoardPage() {
-  await requireUser();
-  const dates = boardFortnight();
-  const hours = boardWorkHours();
+  const user = await requireUser();
+  const dates = boardFortnight(user);
+  const hours = boardWorkHours(user);
 
   return (
     <Page title="부문 보드">

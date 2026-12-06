@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { requireManager, requireUser } from "./auth";
+import { getSessionMember, requireManager, requireUser, revokeOtherSessions } from "./auth";
 import { isCivilDate, isWeekday, seoulDateTime } from "./domain/weeks";
 import { getDb } from "./db";
 import { members } from "./db/schema";
@@ -272,13 +272,14 @@ export async function deleteCapacityAction(form: FormData) {
 }
 
 const passwordSchema = z.object({
-  current: z.string().min(1, "현재 비밀번호를 입력하세요."),
-  next: z.string().min(4, "새 비밀번호는 4자 이상으로 하세요."),
-  confirm: z.string(),
+  current: z.string().min(1).max(128),
+  next: z.string().min(8, "새 비밀번호는 8자 이상으로 하세요.").max(128, "비밀번호가 너무 깁니다."),
+  confirm: z.string().max(128),
 });
 
 export async function changePasswordAction(form: FormData) {
-  const user = await requireUser();
+  const user = await getSessionMember();
+  if (!user) redirect("/login");
   const parsed = passwordSchema.safeParse({
     current: String(form.get("current") ?? ""),
     next: String(form.get("next") ?? ""),
@@ -290,12 +291,16 @@ export async function changePasswordAction(form: FormData) {
   if (parsed.data.next !== parsed.data.confirm) {
     redirect(`/account?error=${encodeURIComponent("새 비밀번호가 서로 다릅니다.")}`);
   }
+  if (parsed.data.next === parsed.data.current) {
+    redirect(`/account?error=${encodeURIComponent("지금 비밀번호와 다른 비밀번호로 바꾸세요.")}`);
+  }
   const db = getDb();
   const member = db.select().from(members).where(eq(members.id, user.id)).get();
   if (!member || !verifyPassword(parsed.data.current, member.passwordHash)) {
     redirect(`/account?error=${encodeURIComponent("현재 비밀번호가 맞지 않습니다.")}`);
   }
   db.update(members).set({ passwordHash: hashPassword(parsed.data.next) }).where(eq(members.id, user.id)).run();
+  await revokeOtherSessions(user.id);
   redirect("/account?saved=1");
 }
 

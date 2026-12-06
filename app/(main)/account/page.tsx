@@ -1,5 +1,6 @@
+import { redirect } from "next/navigation";
 import { changePasswordAction } from "@/lib/actions";
-import { requireUser } from "@/lib/auth";
+import { getSessionMember } from "@/lib/auth";
 import { Banner, buttonClass, Card, Field, inputClass, Page } from "@/components/ui";
 
 export default async function AccountPage({
@@ -7,7 +8,8 @@ export default async function AccountPage({
 }: {
   searchParams: Promise<{ error?: string; saved?: string; first?: string }>;
 }) {
-  const user = await requireUser();
+  const user = await getSessionMember();
+  if (!user) redirect("/login");
   const query = await searchParams;
   return (
     <Page title="비밀번호">
@@ -28,10 +30,10 @@ export default async function AccountPage({
             <input className={inputClass()} name="current" type="password" autoComplete="current-password" required />
           </Field>
           <Field label="새 비밀번호">
-            <input className={inputClass()} name="next" type="password" autoComplete="new-password" minLength={4} required />
+            <input className={inputClass()} name="next" type="password" autoComplete="new-password" minLength={8} required />
           </Field>
           <Field label="새 비밀번호 확인">
-            <input className={inputClass()} name="confirm" type="password" autoComplete="new-password" minLength={4} required />
+            <input className={inputClass()} name="confirm" type="password" autoComplete="new-password" minLength={8} required />
           </Field>
           <button className={buttonClass()} type="submit">
             비밀번호 변경

@@ -5,6 +5,7 @@ import { deleteCapacityAction, saveCapacityAction, updateMemberAction } from "@/
 import { requireUser } from "@/lib/auth";
 import { addWeeks, todayInSeoul, weekStartOf } from "@/lib/domain/weeks";
 import { utilizationOf } from "@/lib/domain/utilization";
+import { canViewMemberCalendar } from "@/lib/services/catalog";
 import { memberDetail } from "@/lib/services/members";
 import { loadFigures } from "@/lib/services/load";
 
@@ -21,7 +22,7 @@ export default async function MemberPage({
   const start = weekStartOf(todayInSeoul());
   const weeks = Array.from({ length: 8 }, (_, index) => addWeeks(start, index));
   const detail = memberDetail(id, weeks);
-  if (!detail) return <Page title="없는 멤버">멤버를 찾지 못했습니다.</Page>;
+  if (!detail || !canViewMemberCalendar(user, detail.member)) return <Page title="없는 멤버">멤버를 찾지 못했습니다.</Page>;
   const figures = loadFigures(weeks);
   const manager = user.role === "manager";
 
