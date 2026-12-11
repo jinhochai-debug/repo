@@ -4,7 +4,7 @@ import { z } from "zod";
 import { getDb } from "../db";
 import { capacityExceptions, meetingLoads, members, memberSkillTags } from "../db/schema";
 import { todayInSeoul, weekStartOf } from "../domain/weeks";
-import { listTags } from "./catalog";
+import { listTags, MEMBER_RANKS, memberRankName, promotionRanks, type MemberRank } from "./catalog";
 import { tasksTouchingWeeks } from "./tasks";
 
 const profileSchema = z.object({
@@ -32,6 +32,33 @@ export function updateMemberProfile(
     })
     .where(eq(members.id, id))
     .run();
+  return { ok: true as const };
+}
+
+export function renameMember(actorId: string, id: string, rank: string, given: string) {
+  if (!MEMBER_RANKS.includes(rank as MemberRank)) return { ok: false as const, error: "직급을 고르세요." };
+  let personal = given.trim();
+  if (personal.startsWith(`${rank} `)) personal = personal.slice(rank.length).trim();
+  if (!personal) return { ok: false as const, error: "이름을 입력하세요." };
+  if (MEMBER_RANKS.some((item) => personal === item || personal.startsWith(`${item} `))) {
+    return { ok: false as const, error: "이름에는 직급을 넣지 마세요." };
+  }
+  const db = getDb();
+  const actor = db.select().from(members).where(eq(members.id, actorId)).get();
+  if (!actor || actor.role !== "manager") return { ok: false as const, error: "관리자만 이름을 바꿀 수 있습니다." };
+  if (actor.id === id) return { ok: false as const, error: "다른 멤버의 이름만 바꿀 수 있습니다." };
+  const member = db.select().from(members).where(eq(members.id, id)).get();
+  if (!member) return { ok: false as const, error: "멤버를 찾지 못했습니다." };
+  const nextRank = rank as MemberRank;
+  if (!promotionRanks(memberRankName(member.name)).includes(nextRank)) {
+    return { ok: false as const, error: "현재 직급이거나 더 높은 직급만 고를 수 있습니다." };
+  }
+  const name = `${nextRank} ${personal}`;
+  const taken = db.select().from(members).where(eq(members.name, name)).get();
+  if (taken && taken.id !== id) return { ok: false as const, error: "같은 이름이 있습니다." };
+  if (name !== member.name) {
+    db.update(members).set({ name }).where(eq(members.id, id)).run();
+  }
   return { ok: true as const };
 }
 

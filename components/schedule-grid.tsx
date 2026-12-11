@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/components/link";
 import type { CSSProperties } from "react";
 import { DAY_END_MINUTE, DAY_START_MINUTE, calendarHours } from "@/lib/services/calendar";
 
@@ -83,7 +83,7 @@ export function ScheduleGrid({
   const hours = calendarHours();
   const height = HOURS * HOUR;
   const frameStyle: CSSProperties | undefined = compact
-    ? { ["--hour" as string]: `max(22px, calc((100dvh - ${compactFit}) / 13))` }
+    ? { ["--hour" as string]: `max(22px, calc((100dvh - ${compactFit}) / ${HOURS}))` }
     : undefined;
 
   return (
@@ -103,20 +103,20 @@ export function ScheduleGrid({
             )}
           </div>
         ))}
-        <div className={`relative text-muted ${compact ? "text-[10px] leading-none" : ""}`} style={{ height: compact ? "calc(13 * var(--hour))" : height }}>
+        <div className={`relative text-muted ${compact ? "text-[10px] leading-none" : ""}`} style={{ height: compact ? `calc(${HOURS} * var(--hour))` : height }}>
           {hours.map((minute) => (
             <div key={minute} className={`absolute left-0 ${compact ? "" : "text-xs"}`} style={{ top: y(minute, compact) }}>
               {minuteLabel(minute)}
             </div>
           ))}
-          <div className={`absolute left-0 ${compact ? "" : "text-xs"}`} style={compact ? { top: "calc(13 * var(--hour))", transform: "translateY(-100%)" } : { top: height - 16 }}>
+          <div className={`absolute left-0 ${compact ? "" : "text-xs"}`} style={compact ? { top: `calc(${HOURS} * var(--hour))`, transform: "translateY(-100%)" } : { top: height - 16 }}>
             {minuteLabel(DAY_END_MINUTE)}
           </div>
         </div>
         {days.map((day) => {
           const dayBlocks = place(blocks.filter((block) => block.date === day.date));
           return (
-            <div key={day.date} className="relative border-l border-line" style={{ height: compact ? "calc(13 * var(--hour))" : height }}>
+            <div key={day.date} className="relative border-l border-line" style={{ height: compact ? `calc(${HOURS} * var(--hour))` : height }}>
               {hours.map((minute) => {
                 const style = { top: y(minute, compact), height: compact ? "var(--hour)" : HOUR };
                 if (halfSlots) {
@@ -152,7 +152,7 @@ export function ScheduleGrid({
                   <div key={minute} className={className} style={style} />
                 );
               })}
-              <div className="absolute inset-x-0 border-t border-line" style={{ top: compact ? "calc(13 * var(--hour))" : height }} />
+              <div className="absolute inset-x-0 border-t border-line" style={{ top: compact ? `calc(${HOURS} * var(--hour))` : height }} />
               {dayBlocks.map((block) => {
                 const selected =
                   selectedDate === block.date &&

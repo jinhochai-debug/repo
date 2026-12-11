@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/components/link";
 import { requireUser } from "@/lib/auth";
 import { addDays, addWeeks, weekdayIndex } from "@/lib/domain/weeks";
 import { calendarWindow, daysOf, departmentDayNotes, isPersonalCategory, listDepartmentEntries, mergeCalendarEntries } from "@/lib/services/calendar";

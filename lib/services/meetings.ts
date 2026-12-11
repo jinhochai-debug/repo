@@ -133,8 +133,9 @@ function noticeRows(
   }));
 }
 
-const MEETING_DAY_START = 9 * 60;
-const MEETING_DAY_END = 20 * 60;
+const MEETING_DAY_START = 7 * 60;
+const MEETING_START_LATEST = 21 * 60;
+const MEETING_DAY_END = 24 * 60;
 const HALF_DAY_SPLIT = 13 * 60 + 30;
 const HALF2_END = 18 * 60;
 
@@ -180,7 +181,7 @@ export function possibleMeetingSlots(
   const dayStart = single?.start ?? MEETING_DAY_START;
   const dayEnd = single?.end ?? MEETING_DAY_END;
   if (memberIds.length === 0 || !isCivilDate(startDate) || !isCivilDate(endDate) || endDate < startDate || durationMinutes <= 0) return [];
-  if (!perDay && (dayStart < MEETING_DAY_START || dayEnd > MEETING_DAY_END || dayEnd - dayStart < durationMinutes || dayStart % 30 !== 0 || dayEnd % 30 !== 0)) {
+  if (!perDay && (dayStart < MEETING_DAY_START || dayStart > MEETING_START_LATEST || dayEnd > MEETING_DAY_END || dayEnd - dayStart < durationMinutes || dayStart % 30 !== 0 || dayEnd % 30 !== 0)) {
     return [];
   }
   const db = getDb();
@@ -264,7 +265,7 @@ export function possibleMeetingSlots(
     if (perDay && !chosen) continue;
     const start = chosen?.start ?? dayStart;
     const end = chosen?.end ?? dayEnd;
-    if (start < MEETING_DAY_START || end > MEETING_DAY_END || end - start < durationMinutes || start % 30 !== 0 || end % 30 !== 0) continue;
+    if (start < MEETING_DAY_START || start > MEETING_START_LATEST || end > MEETING_DAY_END || end - start < durationMinutes || start % 30 !== 0 || end % 30 !== 0) continue;
     for (let minute = start; minute + durationMinutes <= end; minute += 30) {
       const slotEnd = minute + durationMinutes;
       const free = memberIds.every((memberId) => {
@@ -307,8 +308,21 @@ export function createMeeting(proposerId: string, input: MeetingInput & { slots?
       .values({ id: randomUUID(), meetingId: id, memberId: attendee.memberId, role: attendee.role })
       .run();
   }
+  const proposerAttends = parsed.value.attendees.some((row) => row.memberId === proposerId);
   for (const slotStart of [...new Set(input.slots ?? [])].sort()) {
     getDb().insert(meetingCandidateSlots).values({ meetingId: id, slotStart }).run();
+    if (!proposerAttends) continue;
+    getDb()
+      .insert(availabilityReplies)
+      .values({
+        id: randomUUID(),
+        meetingId: id,
+        memberId: proposerId,
+        slotStart,
+        response: "available",
+        reason: null,
+      })
+      .run();
   }
   return { ok: true as const, id };
 }
@@ -326,7 +340,7 @@ export async function sendMeeting(id: string, actorId: string) {
   }
   const href = `/meetings/${id}`;
   const rows = noticeRows(
-    attendees.map((row) => row.memberId),
+    attendees.map((row) => row.memberId).filter((memberId) => memberId !== meeting.proposerId),
     "meeting_invite",
     `가능 시간 확인: ${meeting.title}`,
     "확인에서 이 제안을 열고, 되는 시간을 여러 개 골라 주세요.",
@@ -637,13 +651,37 @@ export function unreadCount(memberId: string) {
     .filter((row) => row.readAt == null).length;
 }
 
+function meetingIdFromNoticeHref(href: string) {
+  const match = /^\/meetings\/([^/?#]+)$/.exec(href);
+  return match?.[1] ?? null;
+}
+
+function unconfirmedMeetingIds(hrefs: string[]) {
+  const ids = [...new Set(hrefs.map(meetingIdFromNoticeHref).filter((id): id is string => id != null))];
+  if (ids.length === 0) return new Set<string>();
+  return new Set(
+    getDb()
+      .select({ id: meetings.id, status: meetings.status })
+      .from(meetings)
+      .where(inArray(meetings.id, ids))
+      .all()
+      .filter((row) => row.status === "draft" || row.status === "collecting")
+      .map((row) => row.id),
+  );
+}
+
 export function listNotifications(memberId: string) {
-  return getDb()
+  const rows = getDb()
     .select()
     .from(notifications)
     .where(eq(notifications.recipientId, memberId))
     .all()
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const blocked = unconfirmedMeetingIds(rows.map((row) => row.href));
+  return rows.map((row) => {
+    const meetingId = meetingIdFromNoticeHref(row.href);
+    return { ...row, deletable: meetingId == null || !blocked.has(meetingId) };
+  });
 }
 
 export function markNotificationRead(id: string, memberId: string) {
@@ -654,6 +692,19 @@ export function markNotificationRead(id: string, memberId: string) {
     db.update(notifications).set({ readAt: new Date().toISOString() }).where(eq(notifications.id, id)).run();
   }
   return row;
+}
+
+export function deleteNotification(id: string, memberId: string) {
+  const db = getDb();
+  const row = db.select().from(notifications).where(eq(notifications.id, id)).get();
+  if (!row || row.recipientId !== memberId) return { ok: false as const, error: "알림을 찾지 못했습니다." };
+  const blocked = unconfirmedMeetingIds([row.href]);
+  const meetingId = meetingIdFromNoticeHref(row.href);
+  if (meetingId != null && blocked.has(meetingId)) {
+    return { ok: false as const, error: "일정이 확정되기 전에는 지울 수 없습니다." };
+  }
+  db.delete(notifications).where(eq(notifications.id, id)).run();
+  return { ok: true as const };
 }
 
 export function markAllRead(memberId: string) {

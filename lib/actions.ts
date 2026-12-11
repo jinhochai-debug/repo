@@ -14,6 +14,7 @@ import {
   cancelMeeting,
   confirmMeeting,
   createMeeting,
+  deleteNotification,
   markAllRead,
   parsePreferredDays,
   possibleMeetingSlots,
@@ -23,7 +24,7 @@ import {
   sendMeeting,
 } from "./services/meetings";
 import { deleteCalendarEntry, saveCalendarEntry, weekOffsetOf, writeWeeklyInternalWork } from "./services/calendar";
-import { deleteCapacity, saveCapacity, updateMemberProfile } from "./services/members";
+import { deleteCapacity, renameMember, saveCapacity, updateMemberProfile } from "./services/members";
 import { saveTask, type TaskInput } from "./services/tasks";
 
 function text(form: FormData, key: string) {
@@ -121,6 +122,9 @@ export async function createMeetingAction(form: FormData) {
   for (const memberId of form.getAll("optional").map(String)) {
     if (!attendees.some((row) => row.memberId === memberId)) attendees.push({ memberId, role: "optional" });
   }
+  const self = attendees.find((row) => row.memberId === user.id);
+  if (self) self.role = "required";
+  else attendees.unshift({ memberId: user.id, role: "required" });
   const deadline = replyDeadlineFromForm(form);
   if (!deadline.ok) redirect(meetingDraftPath(form, deadline.error));
   const durationMinutes = Number(text(form, "durationMinutes") || 60);
@@ -176,9 +180,10 @@ export async function createMeetingAction(form: FormData) {
 }
 
 export async function repeatWeeklyInternalAction(form: FormData) {
-  await requireManager();
+  const user = await requireManager();
   const title = text(form, "title");
   const attendees = form.getAll("required").map(String);
+  if (!attendees.includes(user.id)) attendees.unshift(user.id);
   const back = new URLSearchParams({ category: "내부", repeat: "1" });
   if (title) back.set("title", title);
   if (attendees.length > 0) back.set("who", attendees.join(","));
@@ -240,6 +245,13 @@ export async function cancelMeetingAction(form: FormData) {
   const result = await cancelMeeting(id, user.id);
   if (!result.ok) redirect(`/meetings/${id}?error=${encodeURIComponent(result.error)}`);
   redirect(`/meetings/${id}`);
+}
+
+export async function renameMemberAction(form: FormData) {
+  const user = await requireManager();
+  const result = renameMember(user.id, text(form, "id"), text(form, "rank"), text(form, "given"));
+  if (!result.ok) redirect(`/members?error=${encodeURIComponent(result.error)}`);
+  redirect("/members?saved=1");
 }
 
 export async function updateMemberAction(form: FormData) {
@@ -324,6 +336,7 @@ export async function saveCalendarAction(form: FormData) {
     endMinute: Number(text(form, "endMinute")),
     category: text(form, "category"),
     title: String(form.get("title") ?? ""),
+    weekly: text(form, "repeat") === "1",
   });
   if (!result.ok) redirect(calendarPath(date, result.error));
   redirect(calendarPath(date));
@@ -331,13 +344,24 @@ export async function saveCalendarAction(form: FormData) {
 
 export async function deleteCalendarAction(form: FormData) {
   const user = await requireUser();
-  const result = deleteCalendarEntry(user.id, text(form, "id"));
+  const result = deleteCalendarEntry(user, text(form, "id"));
   if (!result.ok) redirect(`/calendar?error=${encodeURIComponent(result.error)}`);
+  if (result.meetingId) {
+    const cancelled = await cancelMeeting(result.meetingId, user.id);
+    if (!cancelled.ok) redirect(calendarPath(result.date, cancelled.error));
+  }
   redirect(calendarPath(result.date));
 }
 
 export async function markAllReadAction() {
   const user = await requireUser();
   markAllRead(user.id);
+  redirect("/inbox");
+}
+
+export async function deleteNotificationAction(form: FormData) {
+  const user = await requireUser();
+  const result = deleteNotification(text(form, "id"), user.id);
+  if (!result.ok) redirect(`/inbox?error=${encodeURIComponent(result.error)}`);
   redirect("/inbox");
 }

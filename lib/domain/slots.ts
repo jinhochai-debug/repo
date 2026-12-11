@@ -1,6 +1,6 @@
 import { addDays, isWeekday, seoulDateTime } from "./weeks";
 
-export const DURATIONS = [30, 60, 90, 120] as const;
+export const DURATIONS = [30, 60, 90, 120, 150, 180, 210, 240] as const;
 
 export function generateSlots(input: {
   windowStartDate: string;

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/components/link";
 import { Banner, buttonClass, Card, Field, inputClass, Page } from "@/components/ui";
 import { formatHours, formatSlot, formatWeekLabel, REASON_LABEL, STATUS_LABEL } from "@/lib/format";
 import { deleteCapacityAction, saveCapacityAction, updateMemberAction } from "@/lib/actions";

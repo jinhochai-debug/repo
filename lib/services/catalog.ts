@@ -6,10 +6,21 @@ export function listMembers() {
   return getDb().select().from(members).orderBy(asc(members.name)).all();
 }
 
-const MEMBER_RANKS = ["부문대표", "파트너", "상무", "수석", "선임"] as const;
+export const MEMBER_RANKS = ["부문대표", "파트너", "상무", "수석", "선임"] as const;
+export type MemberRank = (typeof MEMBER_RANKS)[number];
 
 export function memberRankName(name: string) {
-  return MEMBER_RANKS.find((rank) => name.startsWith(rank)) ?? null;
+  return MEMBER_RANKS.find((rank) => name === rank || name.startsWith(`${rank} `)) ?? null;
+}
+
+export function splitMemberName(name: string) {
+  const rank = memberRankName(name);
+  return { rank, given: rank ? name.slice(rank.length).trim() : name.trim() };
+}
+
+export function promotionRanks(current: MemberRank | null) {
+  const floor = current ? MEMBER_RANKS.indexOf(current) : MEMBER_RANKS.length - 1;
+  return MEMBER_RANKS.filter((rank, index) => rank !== "부문대표" && index <= floor);
 }
 
 function memberRank(name: string) {

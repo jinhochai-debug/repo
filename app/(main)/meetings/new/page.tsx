@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/components/link";
 import { MeetingForm } from "@/components/meeting-form";
 import { Banner, buttonClass, Card, Field, inputClass, Page } from "@/components/ui";
 import { createMeetingAction, repeatWeeklyInternalAction } from "@/lib/actions";
@@ -12,6 +12,9 @@ import { encodePreferredDays, parsePreferredDays, possibleMeetingSlots, type Pre
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 const DAY_OPEN = 9 * 60;
 const DAY_CLOSE = 20 * 60;
+const PREFERRED_START_EARLIEST = 7 * 60;
+const PREFERRED_START_LATEST = 21 * 60;
+const PREFERRED_END_LATEST = 24 * 60;
 
 function dayLabel(date: string) {
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} ${WEEKDAY[weekdayIndex(date)]}`;
@@ -50,20 +53,21 @@ function validWindow(open: number | undefined, close: number | undefined, durati
     Number.isInteger(close) &&
     open % 30 === 0 &&
     close % 30 === 0 &&
-    open >= DAY_OPEN &&
-    close <= DAY_CLOSE &&
+    open >= PREFERRED_START_EARLIEST &&
+    open <= PREFERRED_START_LATEST &&
+    close <= PREFERRED_END_LATEST &&
     close - open >= duration
   );
 }
 
-function proposalHref(input: { category: string; title?: string; duration?: number; who?: string[]; days?: string; pick?: string[]; repeat?: boolean }) {
+function proposalHref(input: { category: string; title?: string; duration?: number; who?: string[]; days?: string; omit?: string[]; repeat?: boolean }) {
   const params = new URLSearchParams();
   params.set("category", input.category);
   if (input.title) params.set("title", input.title);
   if (input.duration) params.set("duration", String(input.duration));
   if (input.who && input.who.length > 0) params.set("who", input.who.join(","));
   if (input.days) params.set("days", input.days);
-  if (input.pick && input.pick.length > 0) params.set("pick", input.pick.join(","));
+  if (input.omit && input.omit.length > 0) params.set("omit", input.omit.join(","));
   if (input.repeat) params.set("repeat", "1");
   return `/meetings/new?${params}`;
 }
@@ -85,9 +89,9 @@ export default async function NewMeetingPage({
   const durationValue = Number(text(query.duration) || 60);
   const duration = (DURATIONS as readonly number[]).includes(durationValue) ? durationValue : 60;
   const known = new Set(people.map((member) => member.id));
-  const selected = people
-    .filter((member) => text(query.who).split(",").map((id) => id.trim()).includes(member.id) && known.has(member.id))
-    .map((member) => member.id);
+  const requested = new Set(text(query.who).split(",").map((id) => id.trim()).filter((id) => known.has(id)));
+  if (known.has(user.id)) requested.add(user.id);
+  const selected = people.filter((member) => requested.has(member.id)).map((member) => member.id);
   const window = calendarEditWindow();
   const earliest = window.current;
   const latest = window.lastDate;
@@ -105,7 +109,7 @@ export default async function NewMeetingPage({
     );
     if (!isCivilDate(incomingDate) || incomingDate < earliest || incomingDate > latest) dateError = "이번 주부터 10주 안의 날짜를 고릅니다.";
     else if (!isWeekday(incomingDate)) dateError = "평일만 고를 수 있습니다.";
-    else if (!validWindow(open, close, duration)) dateError = "선호 시간은 소요 시간보다 길어야 하고, 09:00–20:00 안에서 30분 단위로 고릅니다.";
+    else if (!validWindow(open, close, duration)) dateError = "시작은 07:00–21:00, 끝은 24:00까지 30분 단위로 고르고, 선호 시간은 소요 시간보다 길어야 합니다.";
     else if (next.length > 1 && daySpan(next[0].date, next[next.length - 1].date) > 31) dateError = "고른 날짜의 처음과 끝은 31일을 넘길 수 없습니다.";
     else choices = next;
   }
@@ -121,23 +125,19 @@ export default async function NewMeetingPage({
           choices.map((day) => ({ date: day.date, start: day.open ?? 0, end: day.close ?? 0 })),
         )
       : [];
-  const picked = text(query.pick)
+  const slotKeys = new Set(slots.map(pickKey));
+  const omitted = text(query.omit)
     .split(",")
-    .map((value) => {
-      const [date, minuteText] = value.split("@");
-      const minute = Number(minuteText);
-      if (!isCivilDate(date) || !Number.isInteger(minute)) return null;
-      return slots.find((slot) => slot.date === date && slot.minute === minute) ?? null;
-    })
-    .filter((slot): slot is { date: string; minute: number } => slot !== null)
-    .sort((left, right) => left.date.localeCompare(right.date) || left.minute - right.minute);
-  const pickedKeys = picked.map(pickKey);
+    .map((value) => value.trim())
+    .filter((key) => slotKeys.has(key));
+  const omittedSet = new Set(omitted);
+  const picked = slots.filter((slot) => !omittedSet.has(pickKey(slot)));
   const repeat = text(query.repeat) === "1" && category === "내부" && user.role === "manager";
-  const base = { category, title, duration, who: selected, days, pick: pickedKeys, repeat };
+  const base = { category, title, duration, who: selected, days, omit: omitted, repeat };
 
   function togglePick(slot: { date: string; minute: number }) {
     const key = pickKey(slot);
-    const next = pickedKeys.includes(key) ? pickedKeys.filter((item) => item !== key) : [...pickedKeys, key];
+    const next = omittedSet.has(key) ? omitted.filter((item) => item !== key) : [...omitted, key];
     return next.sort();
   }
 
@@ -152,7 +152,7 @@ export default async function NewMeetingPage({
     <Page title="미팅 제안">
       <Banner text={text(query.error)} />
       <p className="text-sm text-muted">
-        업무 구분을 고르고 제목을 반영한 뒤 참석자를 고릅니다. 그다음 가능 날짜와 그날의 선호 시간을 추가하면, 참석자 일정에서 함께 비어 있는 시간이 나옵니다. 고른 시간은 모두 확인 요청이 되고, 참석자는 되는 시간을 여러 개 고릅니다. 내부 업무는 부문대표가 주간반복으로 1년 동안 넣을 수 있습니다. 이때는 가능 여부를 확인하지 않고 일정관리와 부문일정에 바로 들어갑니다.
+        업무 구분을 고르고 제목을 반영한 뒤 참석자를 고릅니다. 제안한 사람은 누르지 않아도 참석자에 포함됩니다. 그다음 가능 날짜와 그날의 선호 시간을 추가하면, 참석자가 함께 비어 있는 시간은 모두 선택된 상태입니다. 확인 요청을 누르면 그 시간으로 참석자에게 요청이 갑니다. 빼고 싶은 시간만 다시 누르면 해제됩니다. 내부 업무는 부문대표가 주간반복으로 1년 동안 넣을 수 있습니다. 이때는 가능 여부를 확인하지 않고 일정관리와 부문일정에 바로 들어갑니다.
       </p>
       <Card>
         <p className="mb-2 text-sm text-muted">업무 구분</p>
@@ -177,7 +177,7 @@ export default async function NewMeetingPage({
             {selected.length > 0 ? <input type="hidden" name="who" value={selected.join(",")} /> : null}
             {repeat ? <input type="hidden" name="repeat" value="1" /> : null}
             {days ? <input type="hidden" name="days" value={days} /> : null}
-            {pickedKeys.length > 0 ? <input type="hidden" name="pick" value={pickedKeys.join(",")} /> : null}
+            {omitted.length > 0 ? <input type="hidden" name="omit" value={omitted.join(",")} /> : null}
             <Field label="제목">
               <input className={inputClass()} name="title" defaultValue={title} required placeholder="미팅 제목" />
             </Field>
@@ -202,6 +202,13 @@ export default async function NewMeetingPage({
           <div className="flex flex-wrap gap-2">
             {people.map((member) => {
               const on = selected.includes(member.id);
+              if (member.id === user.id) {
+                return (
+                  <span key={member.id} className={buttonClass()}>
+                    {member.name}
+                  </span>
+                );
+              }
               const who = on ? selected.filter((id) => id !== member.id) : [...selected, member.id];
               const ordered = people.filter((person) => who.includes(person.id)).map((person) => person.id);
               return (
@@ -271,7 +278,7 @@ export default async function NewMeetingPage({
         <Card>
           <h2 className="mb-2 text-sm font-medium">가능 날짜와 선호 시간</h2>
           <p className="mb-3 text-sm text-muted">
-            이번 주부터 10주 안의 평일을 추가합니다. 선호 시간은 09:00–20:00 안에서 30분 단위이며, 소요 시간보다 길어야 합니다. 같은 날짜를 다시 추가하면 선호 시간이 바뀝니다.
+            이번 주부터 10주 안의 평일을 추가합니다. 시작은 07:00–21:00, 끝은 24:00까지 30분 단위이며, 선호 시간은 소요 시간보다 길어야 합니다. 같은 날짜를 다시 추가하면 선호 시간이 바뀝니다.
           </p>
           {choices.length > 0 ? (
             <ul className="mb-4 grid gap-2">
@@ -296,14 +303,14 @@ export default async function NewMeetingPage({
             <input type="hidden" name="duration" value={duration} />
             <input type="hidden" name="who" value={selected.join(",")} />
             {days ? <input type="hidden" name="days" value={days} /> : null}
-            {pickedKeys.length > 0 ? <input type="hidden" name="pick" value={pickedKeys.join(",")} /> : null}
+            {omitted.length > 0 ? <input type="hidden" name="omit" value={omitted.join(",")} /> : null}
             <Field label="날짜">
               <input className={inputClass()} type="date" name="date" min={earliest} max={latest} required />
             </Field>
             <Field label="시작">
               <select className={inputClass()} name="open" defaultValue="" required>
                 <option value="">시간</option>
-                {clockOptions(DAY_OPEN, DAY_CLOSE - 30).map((minute) => (
+                {clockOptions(PREFERRED_START_EARLIEST, PREFERRED_START_LATEST).map((minute) => (
                   <option key={minute} value={minute}>
                     {minuteLabel(minute)}
                   </option>
@@ -313,7 +320,7 @@ export default async function NewMeetingPage({
             <Field label="끝">
               <select className={inputClass()} name="close" defaultValue="" required>
                 <option value="">시간</option>
-                {clockOptions(DAY_OPEN + 30, DAY_CLOSE).map((minute) => (
+                {clockOptions(PREFERRED_START_EARLIEST + 30, PREFERRED_END_LATEST).map((minute) => (
                   <option key={minute} value={minute}>
                     {minuteLabel(minute)}
                   </option>
@@ -331,7 +338,7 @@ export default async function NewMeetingPage({
         <Card>
           <h2 className="mb-2 text-sm font-medium">공동 가능 시간</h2>
           <p className="mb-2 text-sm text-muted">
-            참석자 일정관리에서 추가한 날짜의 선호 시간 안에 함께 비어 있는 시간입니다. 여러 개 고를 수 있고, 다시 누르면 해제됩니다.
+            참석자 일정관리에서 추가한 날짜의 선호 시간 안에 함께 비어 있는 시간입니다. 모두 선택된 상태이며, 다시 누르면 그 시간만 빠집니다.
           </p>
           {slots.length === 0 ? <p className="text-sm text-muted">추가한 날짜와 선호 시간 안에서 참석자가 모두 비어 있는 시간이 없습니다.</p> : null}
           <div className="space-y-3">
@@ -343,9 +350,9 @@ export default async function NewMeetingPage({
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {rows.map((slot) => {
-                    const on = pickedKeys.includes(pickKey(slot));
+                    const on = !omittedSet.has(pickKey(slot));
                     return (
-                      <Link key={`${slot.date}-${slot.minute}`} className={on ? buttonClass() : buttonClass("ghost")} href={proposalHref({ ...base, pick: togglePick(slot) })}>
+                      <Link key={`${slot.date}-${slot.minute}`} className={on ? buttonClass() : buttonClass("ghost")} href={proposalHref({ ...base, omit: togglePick(slot) })}>
                         {minuteLabel(slot.minute)}–{minuteLabel(slot.minute + duration)}
                       </Link>
                     );

@@ -1,13 +1,13 @@
 import { randomUUID } from "crypto";
-import { and, eq, gte, gt, lt, lte } from "drizzle-orm";
+import { and, eq, gte, gt, inArray, isNull, lt, lte } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "../db";
-import { calendarEntries, capacityExceptions, dayLeaves, members } from "../db/schema";
+import { calendarEntries, capacityExceptions, dayLeaves, meetings, members } from "../db/schema";
 import { addDays, addWeeks, isCivilDate, isWeekday, parseCivil, scheduleCalendarWeeks, todayInSeoul, weekdayIndex, weekSpan, weekStartOf } from "../domain/weeks";
 import { canViewMemberCalendar, listActiveMembers } from "./catalog";
 
-export const DAY_START_MINUTE = 7 * 60;
-export const DAY_END_MINUTE = 20 * 60;
+export const DAY_START_MINUTE = 6 * 60;
+export const DAY_END_MINUTE = 24 * 60;
 export const SLOT_MINUTES = 30;
 
 export function calendarSlots() {
@@ -92,14 +92,14 @@ export function listMemberWorkRecords(
       and(
         eq(calendarEntries.kind, "work"),
         gte(calendarEntries.date, weeks[0]),
-        lte(calendarEntries.date, addDays(weeks[weeks.length - 1], 4)),
+        lte(calendarEntries.date, addDays(weeks[weeks.length - 1], 6)),
       ),
     )
     .all();
   const tally = new Map<string, Map<string, Map<string, number>>>();
   for (const row of rows) {
-    if (!allowed.has(row.memberId) || !isWeekday(row.date)) continue;
-    const minutes = Math.min(row.endMinute, WORK_RECORD_END) - Math.max(row.startMinute, WORK_RECORD_START);
+    if (!allowed.has(row.memberId) || isPersonalCategory(row.category)) continue;
+    const minutes = row.endMinute - row.startMinute;
     if (minutes <= 0) continue;
     const week = weekStartOf(row.date);
     const category = (WORK_CATEGORIES as readonly string[]).includes(row.category) ? row.category : "내부";
@@ -130,40 +130,45 @@ export function listMemberWorkRecords(
   };
 }
 
-export function listMemberOpenHours(today = todayInSeoul()) {
+export const ASSIGN_WEEK_HOURS = 52;
+
+function weekdayWindowMinutes(date: string, startMinute: number, endMinute: number) {
+  if (!isWeekday(date)) return 0;
+  const start = Math.max(startMinute, WORK_RECORD_START);
+  const end = Math.min(endMinute, WORK_RECORD_END);
+  return Math.max(0, end - start);
+}
+
+export function listMemberOpenHours(today = todayInSeoul(), weeks = weekSpan(addWeeks(weekStartOf(today), -3), 10)) {
   const current = weekStartOf(today);
-  const weeks = weekSpan(addWeeks(current, -1), 10);
   const first = weeks[0];
-  const last = addDays(weeks[weeks.length - 1], 4);
+  const last = addDays(weeks[weeks.length - 1], 6);
   const people = listActiveMembers();
-  const exceptions = getDb()
-    .select()
-    .from(capacityExceptions)
-    .where(and(gte(capacityExceptions.weekStart, first), lte(capacityExceptions.weekStart, weeks[weeks.length - 1])))
-    .all();
-  const capacityOf = new Map(exceptions.map((row) => [`${row.memberId}|${row.weekStart}`, row.hours]));
   const entries = getDb()
     .select({
       memberId: calendarEntries.memberId,
       date: calendarEntries.date,
       startMinute: calendarEntries.startMinute,
       endMinute: calendarEntries.endMinute,
+      kind: calendarEntries.kind,
+      category: calendarEntries.category,
     })
     .from(calendarEntries)
     .where(and(gte(calendarEntries.date, first), lte(calendarEntries.date, last)))
     .all();
-  const booked = new Map<string, Map<string, { start: number; end: number }[]>>();
+  const work = new Map<string, number>();
+  const personal = new Map<string, number>();
   for (const row of entries) {
-    if (!isWeekday(row.date)) continue;
-    const start = Math.max(row.startMinute, WORK_RECORD_START);
-    const end = Math.min(row.endMinute, WORK_RECORD_END);
-    if (end <= start) continue;
     const key = `${row.memberId}|${weekStartOf(row.date)}`;
-    const days = booked.get(key) ?? new Map<string, { start: number; end: number }[]>();
-    const list = days.get(row.date) ?? [];
-    list.push({ start, end });
-    days.set(row.date, list);
-    booked.set(key, days);
+    if (row.kind === "private" || isPersonalCategory(row.category)) {
+      const minutes = weekdayWindowMinutes(row.date, row.startMinute, row.endMinute);
+      if (minutes <= 0) continue;
+      personal.set(key, (personal.get(key) ?? 0) + minutes / 60);
+      continue;
+    }
+    const minutes = row.endMinute - row.startMinute;
+    if (minutes <= 0) continue;
+    work.set(key, (work.get(key) ?? 0) + minutes / 60);
   }
   return {
     current,
@@ -171,27 +176,15 @@ export function listMemberOpenHours(today = todayInSeoul()) {
     rows: people.map((person) => ({
       id: person.id,
       name: person.name,
-      hours: weeks.map((week) => {
-        const capacity = capacityOf.get(`${person.id}|${week}`) ?? person.weeklyHours;
-        const days = booked.get(`${person.id}|${week}`);
-        const taken = days ? [...days.values()].reduce((sum, intervals) => sum + mergedMinutes(intervals), 0) : 0;
-        return Math.max(0, capacity - taken / 60);
+      work: weeks.map((week) => work.get(`${person.id}|${week}`) ?? 0),
+      personal: weeks.map((week) => personal.get(`${person.id}|${week}`) ?? 0),
+      available: weeks.map((week) => {
+        const workHours = work.get(`${person.id}|${week}`) ?? 0;
+        const personalHours = personal.get(`${person.id}|${week}`) ?? 0;
+        return ASSIGN_WEEK_HOURS - workHours - personalHours;
       }),
-      capacity: weeks.map((week) => capacityOf.get(`${person.id}|${week}`) ?? person.weeklyHours),
     })),
   };
-}
-
-function mergedMinutes(intervals: { start: number; end: number }[]) {
-  const sorted = [...intervals].sort((left, right) => left.start - right.start || left.end - right.end);
-  let total = 0;
-  let cursor = -1;
-  for (const interval of sorted) {
-    const start = Math.max(interval.start, cursor);
-    if (interval.end > start) total += interval.end - start;
-    cursor = Math.max(cursor, interval.end);
-  }
-  return total;
 }
 
 export function scheduleLabel(category: string, title: string) {
@@ -433,9 +426,38 @@ export function writeWeeklyInternalWork(input: {
   return { ok: true as const, firstDate: first, weeks: dates.length };
 }
 
+function placePersonalEntry(
+  tx: CalendarTx,
+  memberId: string,
+  date: string,
+  startMinute: number,
+  endMinute: number,
+  category: string,
+  title: string,
+) {
+  const overlapping = tx
+    .select()
+    .from(calendarEntries)
+    .where(
+      and(
+        eq(calendarEntries.memberId, memberId),
+        eq(calendarEntries.date, date),
+        lt(calendarEntries.startMinute, endMinute),
+        gt(calendarEntries.endMinute, startMinute),
+      ),
+    )
+    .all();
+  for (const entry of overlapping) {
+    tx.delete(calendarEntries).where(eq(calendarEntries.id, entry.id)).run();
+    writeSlots(tx, memberId, date, entry.startMinute, Math.min(entry.endMinute, startMinute), entry.category, entry.title, entry.meetingId);
+    writeSlots(tx, memberId, date, Math.max(entry.startMinute, endMinute), entry.endMinute, entry.category, entry.title, entry.meetingId);
+  }
+  writeSlots(tx, memberId, date, startMinute, endMinute, category, title);
+}
+
 export function saveCalendarEntry(
   memberId: string,
-  input: { date: string; startMinute: number; endMinute: number; category: string; title: string },
+  input: { date: string; startMinute: number; endMinute: number; category: string; title: string; weekly?: boolean },
 ) {
   const parsed = entrySchema.safeParse(input);
   if (!parsed.success) return { ok: false as const, error: "일정을 확인하세요." };
@@ -445,43 +467,36 @@ export function saveCalendarEntry(
     return { ok: false as const, error: "지난주부터 앞으로 10주 사이에만 적을 수 있습니다." };
   }
   if (!onGrid(value.startMinute) || !onGrid(value.endMinute) || value.endMinute <= value.startMinute) {
-    return { ok: false as const, error: "시간은 07:00부터 20:00 사이로, 30분 단위로 고르세요." };
+    return { ok: false as const, error: "시간은 06:00부터 24:00 사이로, 30분 단위로 고르세요." };
   }
   const title = value.title.trim();
+  const dates = input.weekly ? Array.from({ length: 10 }, (_, week) => addDays(value.date, week * 7)) : [value.date];
 
-  const db = getDb();
-  db.transaction((tx) => {
-    const overlapping = tx
-      .select()
-      .from(calendarEntries)
-      .where(
-        and(
-          eq(calendarEntries.memberId, memberId),
-          eq(calendarEntries.date, value.date),
-          lt(calendarEntries.startMinute, value.endMinute),
-          gt(calendarEntries.endMinute, value.startMinute),
-        ),
-      )
-      .all();
-    for (const entry of overlapping) {
-      tx.delete(calendarEntries).where(eq(calendarEntries.id, entry.id)).run();
-      writeSlots(tx, memberId, value.date, entry.startMinute, Math.min(entry.endMinute, value.startMinute), entry.category, entry.title);
-      writeSlots(tx, memberId, value.date, Math.max(entry.startMinute, value.endMinute), entry.endMinute, entry.category, entry.title);
+  getDb().transaction((tx) => {
+    for (const date of dates) {
+      placePersonalEntry(tx, memberId, date, value.startMinute, value.endMinute, value.category, title);
     }
-    writeSlots(tx, memberId, value.date, value.startMinute, value.endMinute, value.category, title);
   });
-  return { ok: true as const };
+  return { ok: true as const, weeks: dates.length };
 }
 
-export function deleteCalendarEntry(memberId: string, entryId: string) {
+export function deleteCalendarEntry(actor: { id: string; role: string }, entryId: string) {
   const db = getDb();
   const entry = db.select().from(calendarEntries).where(eq(calendarEntries.id, entryId)).get();
-  if (!entry || entry.memberId !== memberId) return { ok: false as const, error: "일정을 찾지 못했습니다." };
-  const date = entry.date;
+  if (!entry || entry.memberId !== actor.id) return { ok: false as const, error: "일정을 찾지 못했습니다." };
+  if (entry.meetingId) {
+    const meeting = db.select().from(meetings).where(eq(meetings.id, entry.meetingId)).get();
+    if (!meeting || meeting.proposerId !== actor.id) {
+      return { ok: false as const, error: "이 일정을 저장한 멤버만 지울 수 있습니다." };
+    }
+    if (meeting.status !== "cancelled") return { ok: true as const, date: entry.date, meetingId: meeting.id };
+    db.delete(calendarEntries).where(eq(calendarEntries.meetingId, meeting.id)).run();
+    return { ok: true as const, date: entry.date };
+  }
   const sameDay = db
     .select()
     .from(calendarEntries)
-    .where(and(eq(calendarEntries.memberId, memberId), eq(calendarEntries.date, entry.date)))
+    .where(and(eq(calendarEntries.memberId, actor.id), eq(calendarEntries.date, entry.date)))
     .all();
   const block = mergeCalendarEntries(sameDay).find(
     (item) =>
@@ -491,20 +506,32 @@ export function deleteCalendarEntry(memberId: string, entryId: string) {
       item.startMinute <= entry.startMinute &&
       item.endMinute > entry.startMinute,
   );
-  db.delete(calendarEntries)
+  const startMinute = block?.startMinute ?? entry.startMinute;
+  const endMinute = block?.endMinute ?? entry.endMinute;
+  const weekday = weekdayIndex(entry.date);
+  const matches = db
+    .select()
+    .from(calendarEntries)
     .where(
       and(
-        eq(calendarEntries.memberId, memberId),
-        eq(calendarEntries.date, entry.date),
         eq(calendarEntries.kind, entry.kind),
         eq(calendarEntries.category, entry.category),
         eq(calendarEntries.title, entry.title),
-        gte(calendarEntries.startMinute, block?.startMinute ?? entry.startMinute),
-        lt(calendarEntries.startMinute, block?.endMinute ?? entry.endMinute),
+        isNull(calendarEntries.meetingId),
+        gte(calendarEntries.startMinute, startMinute),
+        lt(calendarEntries.startMinute, endMinute),
       ),
     )
-    .run();
-  return { ok: true as const, date };
+    .all()
+    .filter((row) => weekdayIndex(row.date) === weekday);
+  const shared = matches.some((row) => row.date === entry.date && row.memberId !== actor.id);
+  const ownSeries = !shared || actor.role === "manager";
+  const memberIds = new Set(shared && actor.role === "manager" ? matches.map((row) => row.memberId) : [actor.id]);
+  const ids = matches
+    .filter((row) => memberIds.has(row.memberId) && (ownSeries || row.date === entry.date))
+    .map((row) => row.id);
+  if (ids.length > 0) db.delete(calendarEntries).where(inArray(calendarEntries.id, ids)).run();
+  return { ok: true as const, date: entry.date };
 }
 
 export function mergeCalendarEntries<

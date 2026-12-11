@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/components/link";
 import { Page } from "@/components/ui";
 import { MEETING_STATUS_LABEL } from "@/lib/format";
 import { requireUser } from "@/lib/auth";

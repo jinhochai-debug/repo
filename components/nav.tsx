@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "@/components/link";
 import { usePathname } from "next/navigation";
 import { logout } from "@/lib/auth";
 
@@ -10,6 +10,7 @@ const links = [
   { href: "/department", label: "부문일정" },
   { href: "/tasks", label: "업무" },
   { href: "/assign", label: "배정", manager: true },
+  { href: "/members", label: "멤버", manager: true },
   { href: "/meetings", label: "미팅제안" },
   { href: "/inbox", label: "확인" },
   { href: "/account", label: "비밀번호" },

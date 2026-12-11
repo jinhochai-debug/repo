@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/components/link";
 import { LoadTable } from "@/components/load-table";
 import { Card, Page } from "@/components/ui";
 import { requireUser } from "@/lib/auth";

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "@/components/link";
 import { deleteCalendarAction, saveCalendarAction } from "@/lib/actions";
 import { requireUser } from "@/lib/auth";
 import { addDays, addWeeks, weekdayIndex } from "@/lib/domain/weeks";
@@ -98,7 +98,7 @@ export default async function CalendarPage({
   return (
     <Page title="일정관리">
       <p className="text-sm text-muted">
-        Week0가 이번 주입니다. 지난주부터 1년까지 볼 수 있고, 이번 주부터 10주까지 적을 수 있습니다. 업무 구분은 내부, 포트, LP, 자문, 투자, 기업, 행사, 점심, 저녁, 출장, 기타입니다. 개인 구분은 연차, 반차1, 반차2, 개인으로 표시됩니다.
+        Week0가 이번 주입니다. 지난주부터 1년까지 볼 수 있고, 이번 주부터 10주까지 적을 수 있습니다. 10주반복을 누르면 고른 날짜를 포함해 같은 요일로 10주 동안 들어갑니다. 업무 구분은 내부, 포트, LP, 자문, 투자, 기업, 행사, 점심, 저녁, 출장, 기타입니다. 개인 구분은 연차, 반차1, 반차2, 개인으로 표시됩니다.
       </p>
       <Banner text={one("error")} />
       {visiblePeople.length > 1 ? (
@@ -125,6 +125,7 @@ export default async function CalendarPage({
           </h2>
           <p className="text-sm">구분 {selectedBlock.category}</p>
           <p className="text-sm">내용 {selectedBlock.title.trim() || selectedBlock.category}</p>
+          {editable && selected ? <DeleteScheduleForm entryId={selected.id} /> : null}
         </Card>
       ) : null}
       {canEditSelection && selectedDate ? (
@@ -173,20 +174,17 @@ export default async function CalendarPage({
             <Field label="내용">
               <input className={inputClass()} name="title" defaultValue={selected?.title ?? ""} placeholder="내용을 적지 않으면 구분이 표시됩니다." />
             </Field>
-            <div className="flex gap-2">
-              <button className={buttonClass()} type="submit">
+            <div className="flex flex-wrap gap-2 md:col-span-2">
+              <button className={buttonClass()} name="repeat" value="0" type="submit">
                 저장
               </button>
-            </div>
-          </form>
-          {selected ? (
-            <form action={deleteCalendarAction} className="mt-3">
-              <input type="hidden" name="id" value={selected.id} />
-              <button className={buttonClass("ghost")} type="submit">
-                이 시간 지우기
+              <button className={buttonClass("ghost")} name="repeat" value="1" type="submit">
+                10주반복
               </button>
-            </form>
-          ) : null}
+            </div>
+            <p className="text-sm text-muted md:col-span-2">10주반복은 위의 시작과 종료를 이 요일에, 고른 날짜를 포함해 10주 동안 넣습니다.</p>
+          </form>
+          {selected ? <DeleteScheduleForm entryId={selected.id} /> : null}
         </Card>
       ) : null}
       <Card>
@@ -210,10 +208,23 @@ export default async function CalendarPage({
             endMinute: block.endMinute,
             label: scheduleLabel(block.category, block.title),
             kind: block.kind,
+            href: editable && !canEditWeek ? calendarHref(offset, member.id, user.id, block.date, block.startMinute) : undefined,
           }))}
         />
       </Card>
     </Page>
+  );
+}
+
+function DeleteScheduleForm({ entryId }: { entryId: string }) {
+  return (
+    <form action={deleteCalendarAction} className="mt-3">
+      <input type="hidden" name="id" value={entryId} />
+      <button className={buttonClass("ghost")} type="submit">
+        이 일정 지우기
+      </button>
+      <p className="mt-2 text-sm text-muted">저장한 멤버가 지웁니다. 같은 요일의 반복 일정도 함께 지워지고, 미팅으로 여러 멤버에게 넣은 일정은 참석자 일정에서도 지워집니다.</p>
+    </form>
   );
 }
 
